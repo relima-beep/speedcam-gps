@@ -5,9 +5,8 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
-import androidx.media3.common.OverlaySettings
 import androidx.media3.effect.BitmapOverlay
-import androidx.media3.effect.StaticOverlaySettings
+import androidx.media3.effect.OverlaySettings
 import java.util.Locale
 
 data class SpeedCamHudSample(
@@ -24,7 +23,7 @@ class RecordedHudOverlay(
     private val samples: List<SpeedCamHudSample>,
     private val roadMap: Bitmap?,
 ) : BitmapOverlay() {
-    private val settings = StaticOverlaySettings.Builder()
+    private val settings = OverlaySettings.Builder()
         .setBackgroundFrameAnchor(0f, -0.83f)
         .setOverlayFrameAnchor(0f, -1f)
         .setScale(2.35f, 1.25f)
