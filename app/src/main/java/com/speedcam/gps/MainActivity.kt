@@ -114,7 +114,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             val loc = result.lastLocation ?: return
             val kmh = if (loc.hasSpeed()) (loc.speed * 3.6).coerceAtLeast(0.0) else 0.0
             currentKmh = kmh
-            updateHud(effectStudio.style)
+            updateHud()
             if (::miniMap.isInitialized) miniMap.update(loc.latitude, loc.longitude, if (loc.hasBearing()) loc.bearing else null)
             if (recording != null) {
                  val elapsed = SystemClock.elapsedRealtime() - startElapsed
@@ -320,7 +320,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         root.addView(blackScreenOverlay, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
-        updateHud(effectStudio.style)
+        updateHud()
         permissionLauncher.launch(arrayOf(
             Manifest.permission.CAMERA,
             Manifest.permission.RECORD_AUDIO,
