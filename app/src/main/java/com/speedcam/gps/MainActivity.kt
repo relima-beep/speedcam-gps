@@ -669,9 +669,18 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         recording = pending.start(ContextCompat.getMainExecutor(this)) { event ->
             when (event) {
-                is VideoRecordEvent.Start -> { setRecordingUi(true); statusText.text = "REC • LJUD PÅ" }
+                is VideoRecordEvent.Start -> {
+                    setRecordingUi(true)
+                    statusText.text = "● REC"
+                    sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let {
+                        sensorManager.registerListener(this@MainActivity, it, SensorManager.SENSOR_DELAY_GAME)
+                    }
+                }
                 is VideoRecordEvent.Finalize -> {
                     recording = null
+                    cancelIncidentCountdown()
+                    sensorManager.unregisterListener(this@MainActivity)
+                    restoreCameraScreen()
                     setRecordingUi(false)
                     if (!event.hasError()) lastVideoUri = event.outputResults.outputUri
                     statusText.text = if (event.hasError()) "Inspelningsfel: ${event.error}" else "Video sparad i Movies/SpeedCamGPS"
@@ -820,7 +829,82 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             }.show()
     }
 
-    private fun stopRecording() { recording?.stop(); frontRecording?.stop() }
+    private fun stopRecording() {
+        cancelIncidentCountdown()
+        sensorManager.unregisterListener(this)
+        recording?.stop()
+        frontRecording?.stop()
+    }
+
+    private fun toggleBlackScreen() {
+        if (recording == null) {
+            Toast.makeText(this, "Starta inspelningen först", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (blackScreenEnabled) { restoreCameraScreen(); return }
+        savedScreenBrightness = window.attributes.screenBrightness
+        savedSystemUiVisibility = window.decorView.systemUiVisibility
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        window.attributes = window.attributes.apply { screenBrightness = 0.01f }
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+            View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+        blackScreenEnabled = true
+        blackScreenOverlay.visibility = View.VISIBLE
+    }
+
+    private fun restoreCameraScreen() {
+        if (!blackScreenEnabled) return
+        blackScreenOverlay.visibility = View.GONE
+        window.attributes = window.attributes.apply { screenBrightness = savedScreenBrightness }
+        window.decorView.systemUiVisibility = savedSystemUiVisibility
+        window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        blackScreenEnabled = false
+    }
+
+    private fun cancelIncidentCountdown() {
+        incidentCountdown?.let(incidentHandler::removeCallbacks)
+        incidentCountdown = null
+        incidentStopAt = 0L
+    }
+
+    private fun startIncidentCountdown() {
+        if (recording == null || incidentCountdown != null) return
+        incidentStopAt = SystemClock.elapsedRealtime() + 30_000L
+        Toast.makeText(this, "Kraftigt ryck registrerat – videon avslutas om 30 sekunder", Toast.LENGTH_LONG).show()
+        val tick = object : Runnable {
+            override fun run() {
+                if (recording == null) { cancelIncidentCountdown(); return }
+                val remaining = ((incidentStopAt - SystemClock.elapsedRealtime() + 999L) / 1000L).toInt()
+                if (remaining <= 0) {
+                    incidentCountdown = null
+                    incidentStopAt = 0L
+                    stopRecording()
+                } else {
+                    statusText.text = "● REC • STOPP OM ${remaining}s"
+                    incidentHandler.postDelayed(this, 1000L)
+                }
+            }
+        }
+        incidentCountdown = tick
+        incidentHandler.post(tick)
+    }
+
+    override fun onSensorChanged(event: SensorEvent) {
+        if (event.sensor.type != Sensor.TYPE_ACCELEROMETER || recording == null) return
+        val now = SystemClock.elapsedRealtime()
+        val magnitude = kotlin.math.sqrt(event.values[0] * event.values[0] + event.values[1] * event.values[1] + event.values[2] * event.values[2])
+        if (magnitude < 3.0f) freeFallTimestamp = now
+        val rapidChange = kotlin.math.abs(magnitude - lastAccelerationMagnitude) >= 20f && magnitude >= 18f
+        val impactAfterFall = freeFallTimestamp > 0L && now - freeFallTimestamp in 0L..1800L && magnitude >= 22f
+        lastAccelerationMagnitude = magnitude
+        if ((rapidChange || impactAfterFall) && now - lastIncidentTimestamp > 30_000L) {
+            lastIncidentTimestamp = now
+            startIncidentCountdown()
+        }
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+
     private fun captureMiniMap(): Bitmap? {
         if (!::miniMap.isInitialized || miniMap.width <= 0 || miniMap.height <= 0) return null
         return runCatching {
@@ -837,5 +921,14 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(locationSamples.joinToString("\n")) }
         } catch (e: Exception) { statusText.text = "Video sparad; GPS-logg kunde inte sparas" }
     }
-    override fun onDestroy() { recording?.stop(); frontRecording?.stop(); locationClient.removeLocationUpdates(callback); if (::miniMap.isInitialized) miniMap.shutdown(); super.onDestroy() }
+    override fun onDestroy() {
+        cancelIncidentCountdown()
+        sensorManager.unregisterListener(this)
+        restoreCameraScreen()
+        recording?.stop()
+        frontRecording?.stop()
+        locationClient.removeLocationUpdates(callback)
+        if (::miniMap.isInitialized) miniMap.shutdown()
+        super.onDestroy()
+    }
 }
