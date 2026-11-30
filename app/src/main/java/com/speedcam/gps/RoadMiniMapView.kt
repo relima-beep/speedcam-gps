@@ -39,6 +39,7 @@ class RoadMiniMapView(context: Context) : View(context) {
     private var fetchedFor: Point? = null
     private var fetchedAt = 0L
     private var bearingDegrees = 0f
+    @Volatile private var mapStatus = "Hämtar vägar…"
 
     init {
         contentDescription = "GPS-markör och vägar"
@@ -64,45 +65,68 @@ class RoadMiniMapView(context: Context) : View(context) {
             val result = runCatching {
                 val spanLat = 0.0045
                 val spanLon = spanLat / max(0.2, cos(Math.toRadians(point.lat)))
-                val query = "[out:json][timeout:12];way[highway](${point.lat - spanLat},${point.lon - spanLon},${point.lat + spanLat},${point.lon + spanLon});out geom;"
-                val url = URL("https://overpass-api.de/api/interpreter?data=" + URLEncoder.encode(query, "UTF-8"))
-                val connection = (url.openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 6000
-                    readTimeout = 12000
-                    setRequestProperty("User-Agent", "SpeedCam-GPS/10.22")
-                }
-                try {
-                    val json = connection.inputStream.bufferedReader().use { it.readText() }
-                    val elements = JSONObject(json).optJSONArray("elements")
-                    buildList {
-                        if (elements != null) for (i in 0 until elements.length()) {
-                            val item = elements.optJSONObject(i) ?: continue
-                            val geometry = item.optJSONArray("geometry") ?: continue
-                            val points = buildList {
-                                for (j in 0 until geometry.length()) {
-                                    val node = geometry.optJSONObject(j) ?: continue
-                                    add(Point(node.optDouble("lat"), node.optDouble("lon")))
+                val query = "[out:json][timeout:10];way[highway](${point.lat - spanLat},${point.lon - spanLon},${point.lat + spanLat},${point.lon + spanLon});out geom;"
+                val endpoints = listOf(
+                    "https://overpass-api.de/api/interpreter",
+                    "https://overpass.kumi.systems/api/interpreter",
+                    "https://overpass.private.coffee/api/interpreter"
+                )
+                var parsed: List<Road>? = null
+                for (endpoint in endpoints) {
+                    val attempt = runCatching {
+                        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                            requestMethod = "POST"
+                            connectTimeout = 5000
+                            readTimeout = 9000
+                            doOutput = true
+                            setRequestProperty("User-Agent", "SpeedCam-GPS/10.25 (Android road map)")
+                            setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+                        }
+                        try {
+                            val body = "data=" + URLEncoder.encode(query, "UTF-8")
+                            connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                            if (connection.responseCode !in 200..299) error("Overpass HTTP ${connection.responseCode}")
+                            val json = connection.inputStream.bufferedReader().use { it.readText() }
+                            val elements = JSONObject(json).optJSONArray("elements")
+                            buildList {
+                                if (elements != null) for (i in 0 until elements.length()) {
+                                    val item = elements.optJSONObject(i) ?: continue
+                                    val geometry = item.optJSONArray("geometry") ?: continue
+                                    val points = buildList {
+                                        for (j in 0 until geometry.length()) {
+                                            val node = geometry.optJSONObject(j) ?: continue
+                                            add(Point(node.optDouble("lat"), node.optDouble("lon")))
+                                        }
+                                    }
+                                    if (points.size >= 2) {
+                                        val type = item.optJSONObject("tags")?.optString("highway").orEmpty()
+                                        add(Road(points, type in setOf("motorway", "trunk", "primary", "secondary", "tertiary")))
+                                    }
                                 }
                             }
-                            if (points.size >= 2) {
-                                val type = item.optJSONObject("tags")?.optString("highway").orEmpty()
-                                add(Road(points, type in setOf("motorway", "trunk", "primary", "secondary", "tertiary")))
-                            }
-                        }
+                        } finally { connection.disconnect() }
+                    }.getOrNull()
+                    if (attempt != null) {
+                        parsed = attempt
+                        if (attempt.isNotEmpty()) break
                     }
-                } finally {
-                    connection.disconnect()
                 }
-            }.getOrDefault(emptyList())
+                parsed
+            }.getOrNull()
             main.post {
-                if (center === point || center?.let { distanceMeters(it, point) < 350.0 } == true) {
-                    roads = result
+                if (center?.let { distanceMeters(it, point) < 350.0 } == true) {
+                    if (result != null && result.isNotEmpty()) {
+                        roads = result
+                        mapStatus = "© OpenStreetMap"
+                    } else {
+                        roads = emptyList()
+                        mapStatus = if (result == null) "Vägar kunde inte hämtas" else "Inga vägar hittades"
+                    }
                     invalidate()
                 }
             }
         }
     }
-
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val focus = center ?: return
@@ -144,7 +168,7 @@ class RoadMiniMapView(context: Context) : View(context) {
         canvas.rotate(bearingDegrees, cx, cy)
         canvas.drawPath(arrow, markerPaint)
         canvas.restore()
-        canvas.drawText("© OpenStreetMap", 4f * density, height - 3f * density, labelPaint)
+        canvas.drawText(mapStatus, 4f * density, height - 3f * density, labelPaint)
         canvas.restore()
     }
 
