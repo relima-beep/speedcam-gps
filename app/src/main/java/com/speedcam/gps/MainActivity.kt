@@ -254,6 +254,12 @@ class MainActivity : ComponentActivity() {
         }
         styleUtilityButton(cameraModeButton)
         styleUtilityButton(lensButton)
+        val recentVideosButton = Button(this).apply {
+            text = "FILMER"
+            isAllCaps = false
+            setOnClickListener { showRecentVideos() }
+        }
+        styleUtilityButton(recentVideosButton)
         val settingsButton = Button(this).apply {
             text = "⚙  INSTÄLLNINGAR"
             isAllCaps = false
@@ -266,7 +272,8 @@ class MainActivity : ComponentActivity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         quickControls.addView(lensButton, LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(6) })
-        quickControls.addView(cameraModeButton, LinearLayout.LayoutParams(0, dp(42), 1f))
+        quickControls.addView(cameraModeButton, LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(6) })
+        quickControls.addView(recentVideosButton, LinearLayout.LayoutParams(0, dp(42), 1f))
 
         val bottomPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -334,6 +341,7 @@ class MainActivity : ComponentActivity() {
             "Effekter och filter",
             "Sparade profiler",
             "Välj kamera och lins",
+            "Senaste filmerna",
             "Dela senaste video",
             "Livestream-inställningar"
         )
@@ -344,8 +352,9 @@ class MainActivity : ComponentActivity() {
                 2 -> effectStudio.open()
                 3 -> effectStudio.showProfiles()
                 4 -> showCameraLensPicker()
-                5 -> shareLatestVideo()
-                6 -> showLiveSettings()
+                5 -> showRecentVideos()
+                6 -> shareLatestVideo()
+                7 -> showLiveSettings()
             } }.setNegativeButton("Stäng", null).show()
     }
 
@@ -698,6 +707,87 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+    private data class RecentVideo(
+        val uri: android.net.Uri,
+        val name: String,
+        val dateAddedSeconds: Long,
+        val durationMs: Long
+    )
+
+    /** Refreshes recordings from the app's movie folder whenever the gallery opens. */
+    private fun showRecentVideos() {
+        val collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+        val projection = arrayOf(
+            MediaStore.Video.Media._ID,
+            MediaStore.Video.Media.DISPLAY_NAME,
+            MediaStore.Video.Media.DATE_ADDED,
+            MediaStore.Video.Media.DURATION,
+            MediaStore.Video.Media.RELATIVE_PATH
+        )
+        val videos = mutableListOf<RecentVideo>()
+        runCatching {
+            contentResolver.query(
+                collection,
+                projection,
+                "${MediaStore.Video.Media.RELATIVE_PATH} LIKE ?",
+                arrayOf("Movies/SpeedCamGPS%"),
+                "${MediaStore.Video.Media.DATE_ADDED} DESC"
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
+                val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
+                val dateCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_ADDED)
+                val durationCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DURATION)
+                val pathCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.RELATIVE_PATH)
+                while (cursor.moveToNext() && videos.size < 100) {
+                    val path = cursor.getString(pathCol) ?: continue
+                    if (!path.startsWith("Movies/SpeedCamGPS")) continue
+                    val uri = android.content.ContentUris.withAppendedId(collection, cursor.getLong(idCol))
+                    videos.add(
+                        RecentVideo(
+                            uri,
+                            cursor.getString(nameCol) ?: "SpeedCam-video.mp4",
+                            cursor.getLong(dateCol),
+                            cursor.getLong(durationCol)
+                        )
+                    )
+                }
+            }
+        }.onFailure {
+            Toast.makeText(this, "Kunde inte läsa filmerna", Toast.LENGTH_LONG).show()
+        }
+
+        if (videos.isEmpty()) {
+            AlertDialog.Builder(this).setTitle("Senaste filmerna")
+                .setMessage("Inga filmer sparade ännu. Dina inspelningar visas här.")
+                .setPositiveButton("Stäng", null).show()
+            return
+        }
+
+        val labels = videos.map { video ->
+            val minutes = (video.durationMs / 60000L).toString().padStart(2, '0')
+            val seconds = ((video.durationMs / 1000L) % 60L).toString().padStart(2, '0')
+            val date = java.text.SimpleDateFormat("d MMM, HH:mm", Locale.getDefault())
+                .format(java.util.Date(video.dateAddedSeconds * 1000L))
+            "${video.name}  •  $date  •  $minutes:$seconds"
+        }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("Senaste filmerna")
+            .setItems(labels) { _, index -> playVideoInsideApp(videos[index]) }
+            .setPositiveButton("Stäng", null).show()
+    }
+
+    private fun playVideoInsideApp(video: RecentVideo) {
+        val videoView = android.widget.VideoView(this)
+        val controller = android.widget.MediaController(this).apply { setAnchorView(videoView) }
+        videoView.setMediaController(controller)
+        videoView.setVideoURI(video.uri)
+        val frame = FrameLayout(this).apply { addView(videoView, FrameLayout.LayoutParams(-1, dp(330))) }
+        val dialog = AlertDialog.Builder(this).setTitle(video.name).setView(frame)
+            .setPositiveButton("Stäng", null).create()
+        dialog.setOnDismissListener { videoView.stopPlayback() }
+        dialog.show()
+        videoView.start()
+    }
+
     /** Uses Android Sharesheet: the receiving social app controls whether it accepts/uploads the file. */
     private fun shareLatestVideo() {
         val uri = lastVideoUri
