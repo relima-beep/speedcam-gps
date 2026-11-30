@@ -7,13 +7,17 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.OverlayEffect
 import androidx.media3.transformer.Composition
+import androidx.media3.transformer.DefaultEncoderFactory
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.Effects
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.Transformer
+import androidx.media3.transformer.VideoEncoderSettings
 import java.io.File
 import java.util.ArrayDeque
 import java.util.concurrent.Executors
@@ -22,6 +26,8 @@ import java.util.concurrent.Executors
 @UnstableApi
 class StabilizedVideoExporter(private val context: Context) {
     private data class Job(val uri: Uri, val strength: RecordingStabilizer.Strength,
+                           val samples: List<SpeedCamHudSample>, val roadMap: android.graphics.Bitmap?,
+                           val useHevc: Boolean, val includeHud: Boolean,
                            val result: (Uri?, String) -> Unit)
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
@@ -29,9 +35,17 @@ class StabilizedVideoExporter(private val context: Context) {
     private var running = false
     private var transformer: Transformer? = null
 
-    fun enqueue(uri: Uri, strength: RecordingStabilizer.Strength, result: (Uri?, String) -> Unit) {
-        if (strength == RecordingStabilizer.Strength.OFF || uri == Uri.EMPTY) return
-        main.post { queue.add(Job(uri, strength, result)); next() }
+    fun enqueue(
+        uri: Uri,
+        strength: RecordingStabilizer.Strength,
+        samples: List<SpeedCamHudSample> = emptyList(),
+        roadMap: android.graphics.Bitmap? = null,
+        useHevc: Boolean = false,
+        includeHud: Boolean = false,
+        result: (Uri?, String) -> Unit,
+    ) {
+        if ((strength == RecordingStabilizer.Strength.OFF && !includeHud) || uri == Uri.EMPTY) return
+        main.post { queue.add(Job(uri, strength, samples, roadMap, useHevc, includeHud, result)); next() }
     }
 
     private fun next() {
@@ -40,24 +54,40 @@ class StabilizedVideoExporter(private val context: Context) {
         val job = queue.removeFirst()
         worker.execute {
             try {
-                val effect = RecordingStabilizer.analyze(context, job.uri, job.strength)
-                if (effect == null) { main.post { finish(job, null, "Ingen stabiliserad kopia; originalet finns kvar") }; return@execute }
+                val effect = if (job.strength == RecordingStabilizer.Strength.OFF) null
+                    else RecordingStabilizer.analyze(context, job.uri, job.strength)
+                val videoEffects = mutableListOf<androidx.media3.common.Effect>()
+                effect?.let(videoEffects::add)
+                if (job.includeHud) videoEffects.add(OverlayEffect(listOf(RecordedHudOverlay(job.samples, job.roadMap))))
                 val temp = File.createTempFile("speedcam_stab_", ".mp4", context.cacheDir)
                 temp.delete()
                 main.post {
                     try {
                         val edited = EditedMediaItem.Builder(MediaItem.fromUri(job.uri))
-                            .setEffects(Effects(emptyList(), listOf(effect))).build()
-                        transformer = Transformer.Builder(context).addListener(object : Transformer.Listener {
+                            .setEffects(Effects(emptyList(), videoEffects)).build()
+                        val bitrate = if (job.useHevc) 3_500_000 else 5_500_000
+                        val encoder = DefaultEncoderFactory.Builder(context)
+                            .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(bitrate).build())
+                            .build()
+                        transformer = Transformer.Builder(context)
+                            .setVideoMimeType(if (job.useHevc) MimeTypes.VIDEO_H265 else MimeTypes.VIDEO_H264)
+                            .setEncoderFactory(encoder)
+                            .addListener(object : Transformer.Listener {
                             override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                                 worker.execute {
                                     val saved = runCatching { publish(temp) }.getOrNull()
                                     temp.delete()
-                                    main.post { finish(job, saved, if (saved != null) "Stabiliserad video sparad" else "Exportfel; originalet finns kvar") }
+                                    val doneMessage = when {
+                                        saved == null -> "Exportfel; originalet finns kvar"
+                                        job.includeHud && job.strength != RecordingStabilizer.Strength.OFF -> "Video klar: HUD inbränd och stabilisering exporterad"
+                                        job.includeHud -> "Video klar: GPS, hastighet och G-kraft är inbrända"
+                                        else -> "Stabiliserad video sparad"
+                                    }
+                                    main.post { finish(job, saved, doneMessage) }
                                 }
                             }
                             override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
-                                temp.delete(); finish(job, null, "Stabilisering misslyckades; originalet finns kvar")
+                                temp.delete(); finish(job, null, "Videoexporten misslyckades; originalet finns kvar")
                             }
                         }).build()
                         transformer!!.start(edited, temp.absolutePath)
@@ -78,7 +108,7 @@ class StabilizedVideoExporter(private val context: Context) {
         check(file.length() > 0)
         val resolver = context.contentResolver
         val values = ContentValues().apply {
-            put(MediaStore.Video.Media.DISPLAY_NAME, "SpeedCam_STABILIZED_${System.currentTimeMillis()}.mp4")
+            put(MediaStore.Video.Media.DISPLAY_NAME, "SpeedCam_EDITED_${System.currentTimeMillis()}.mp4")
             put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
             put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/SpeedCamGPS")
             put(MediaStore.Video.Media.IS_PENDING, 1)
