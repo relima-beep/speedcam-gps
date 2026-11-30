@@ -250,7 +250,7 @@ class MainActivity : ComponentActivity() {
             setOnClickListener { showVideoQualitySettings() }
         }
         lensButton = Button(this).apply {
-            text = "Väljer kamera…"
+            text = "LINS"
             isAllCaps = false
             setOnClickListener { showCameraLensPicker() }
         }
@@ -316,6 +316,14 @@ class MainActivity : ComponentActivity() {
             Manifest.permission.ACCESS_FINE_LOCATION,
             Manifest.permission.ACCESS_COARSE_LOCATION
         ))
+    }
+
+    private fun setRecordingUi(active: Boolean) {
+        recordButton.text = if (active) "STOPPA INSPELNING" else "STARTA INSPELNING"
+        recordButton.background = rounded(
+            Color.parseColor(if (active) "#8D2431" else "#D8323F"),
+            dp(18).toFloat()
+        )
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
@@ -510,7 +518,7 @@ class MainActivity : ComponentActivity() {
                     .putInt("lens_facing", lens.facing)
                     .putBoolean("is_physical", lens.physical)
                     .apply()
-                lensButton.text = "Kamera: ${lens.label}"
+                lensButton.text = "LINS"
                 dialog.dismiss()
                 bindCamera()
             }
@@ -521,7 +529,7 @@ class MainActivity : ComponentActivity() {
     private fun videoPrefs() = getSharedPreferences("video_settings", MODE_PRIVATE)
 
     private fun qualityButtonLabel(): String =
-        if (videoPrefs().getString("recording_quality", "fhd") == "hd") "Videokvalitet: 720p" else "Videokvalitet: 1080p"
+        if (videoPrefs().getString("recording_quality", "fhd") == "hd") "720p" else "1080p"
 
     private fun showVideoQualitySettings() {
         val isHd = videoPrefs().getString("recording_quality", "fhd") == "hd"
@@ -609,7 +617,7 @@ class MainActivity : ComponentActivity() {
                         "${selected.label} • kamerastabilisering av"
                     }
                 }
-                cameraModeButton.text = if (frontCapture != null) "Dubbelkamera: PÅ" else "Dubbelkamera: AV / ej stödd"
+                cameraModeButton.text = if (frontCapture != null) "DUBBEL PÅ" else "DUBBEL AV"
             } catch (e: Exception) { statusText.text = "Kamerafel: ${e.message}" }
         }, ContextCompat.getMainExecutor(this))
     }
@@ -658,10 +666,10 @@ class MainActivity : ComponentActivity() {
         }
         recording = pending.start(ContextCompat.getMainExecutor(this)) { event ->
             when (event) {
-                is VideoRecordEvent.Start -> { recordButton.text = "Stoppa inspelning"; statusText.text = "REC • mikrofon aktiv • musik kan fortsätta" }
+                is VideoRecordEvent.Start -> { setRecordingUi(true); statusText.text = "REC • mikrofon aktiv • musik kan fortsätta" }
                 is VideoRecordEvent.Finalize -> {
                     recording = null
-                    recordButton.text = "Starta inspelning"
+                    setRecordingUi(false)
                     if (!event.hasError()) lastVideoUri = event.outputResults.outputUri
                     statusText.text = if (event.hasError()) "Inspelningsfel: ${event.error}" else "Video sparad i Movies/SpeedCamGPS"
                     if (!event.hasError()) {
