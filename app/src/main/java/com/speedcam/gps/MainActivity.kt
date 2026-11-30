@@ -34,6 +34,9 @@ import androidx.camera.core.ViewPort
 import android.util.Rational
 import androidx.camera.video.MediaStoreOutputOptions
 import androidx.camera.video.Recorder
+import androidx.camera.video.Quality
+import androidx.camera.video.QualitySelector
+import androidx.camera.video.FallbackStrategy
 import androidx.camera.video.Recording
 import androidx.camera.video.VideoCapture
 import androidx.camera.video.VideoRecordEvent
@@ -61,6 +64,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var previewView: PreviewView
     private lateinit var selfiePreview: PreviewView
     private lateinit var cameraModeButton: Button
+    private lateinit var qualityButton: Button
     private lateinit var lensButton: Button
     private var cameraLenses: List<CameraLens> = emptyList()
     private var selectedCameraId: String? = null
@@ -132,6 +136,10 @@ class MainActivity : ComponentActivity() {
         root.addView(stickerText, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL or Gravity.END))
         root.addView(selfiePreview, FrameLayout.LayoutParams(resources.displayMetrics.widthPixels / 3, resources.displayMetrics.heightPixels / 4, Gravity.TOP or Gravity.END).apply { topMargin = 150; rightMargin = 18 })
         cameraModeButton = Button(this).apply { text = "Dubbelkamera: auto"; setOnClickListener { if (recording == null) { dualEnabled = !dualEnabled; bindCamera() } } }
+        qualityButton = Button(this).apply {
+            text = qualityButtonLabel()
+            setOnClickListener { showVideoQualitySettings() }
+        }
         lensButton = Button(this).apply { text = "Väljer kamera…"; setOnClickListener { showCameraLensPicker() } }
         root.addView(speedText, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = 50 })
         challengesText = TextView(this).apply {
@@ -144,7 +152,7 @@ class MainActivity : ComponentActivity() {
         val shareButton = Button(this).apply { text = "Dela senaste video"; setOnClickListener { shareLatestVideo() } }
         val liveButton = Button(this).apply { text = "Live • inställningar (beta)"; setOnClickListener { showLiveSettings() } }
         val stabilizationButton = Button(this).apply { text = "Inställningar • stabilisering"; setOnClickListener { RecordingStabilizer.showSettings(this@MainActivity) } }
-        val bottom = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; addView(statusText); addView(challengesText); addView(challengesButton); addView(cameraModeButton); addView(lensButton); addView(studioButton); addView(profilesButton); addView(shareButton); addView(liveButton); addView(stabilizationButton); addView(recordButton) }
+        val bottom = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; addView(statusText); addView(challengesText); addView(challengesButton); addView(cameraModeButton); addView(qualityButton); addView(lensButton); addView(studioButton); addView(profilesButton); addView(shareButton); addView(liveButton); addView(stabilizationButton); addView(recordButton) }
         root.addView(bottom, FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply { bottomMargin = 50 })
         setContentView(root)
         updateHud(effectStudio.style)
@@ -202,7 +210,11 @@ class MainActivity : ComponentActivity() {
             CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION
         ) ?: intArrayOf()
         val previewBuilder = Preview.Builder()
-        val videoBuilder = VideoCapture.Builder(Recorder.Builder().build())
+        val selectedQuality = if (videoPrefs().getString("recording_quality", "fhd") == "hd") Quality.HD else Quality.FHD
+        val recorder = Recorder.Builder()
+            .setQualitySelector(QualitySelector.from(selectedQuality, FallbackStrategy.lowerQualityOrHigherThan(Quality.SD)))
+            .build()
+        val videoBuilder = VideoCapture.Builder(recorder)
         val previewInterop = Camera2Interop.Extender(previewBuilder)
         val videoInterop = Camera2Interop.Extender(videoBuilder)
         if (videoModes.contains(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_OFF)) {
@@ -311,6 +323,27 @@ class MainActivity : ComponentActivity() {
                 lensButton.text = "Kamera: ${lens.label}"
                 dialog.dismiss()
                 bindCamera()
+            }
+            .setNegativeButton("Stäng", null)
+            .show()
+    }
+
+    private fun videoPrefs() = getSharedPreferences("video_settings", MODE_PRIVATE)
+
+    private fun qualityButtonLabel(): String =
+        if (videoPrefs().getString("recording_quality", "fhd") == "hd") "Videokvalitet: 720p" else "Videokvalitet: 1080p"
+
+    private fun showVideoQualitySettings() {
+        val isHd = videoPrefs().getString("recording_quality", "fhd") == "hd"
+        val choices = arrayOf("720p – mindre filer", "1080p – standard")
+        AlertDialog.Builder(this)
+            .setTitle("Videokvalitet och filstorlek")
+            .setSingleChoiceItems(choices, if (isHd) 0 else 1) { dialog, selected ->
+                videoPrefs().edit().putString("recording_quality", if (selected == 0) "hd" else "fhd").apply()
+                qualityButton.text = qualityButtonLabel()
+                dialog.dismiss()
+                if (recording == null) bindCamera()
+                Toast.makeText(this, if (selected == 0) "720p valt – mindre videofiler" else "1080p valt – standardkvalitet", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("Stäng", null)
             .show()
