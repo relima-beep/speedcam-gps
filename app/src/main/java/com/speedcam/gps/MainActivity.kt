@@ -63,6 +63,9 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var previewView: PreviewView
     private lateinit var selfiePreview: PreviewView
+    private lateinit var pipFrame: FrameLayout
+    private lateinit var miniMap: RoadMiniMapView
+    private lateinit var gForceView: GForceOverlayView
     private lateinit var cameraModeButton: Button
     private lateinit var qualityButton: Button
     private lateinit var lensButton: Button
@@ -88,27 +91,16 @@ class MainActivity : ComponentActivity() {
     private val locationSamples = mutableListOf<String>()
     private var lastVideoUri: android.net.Uri? = null
     private var startElapsed = 0L
-    private var lastPoint: android.location.Location? = null
-    private var distanceMeters = 0.0
-    private var recordingDual = false
     private val stabilizer by lazy { StabilizedVideoExporter(applicationContext) }
-    private lateinit var challengesText: TextView
-    private val challengeEngine by lazy { ChallengeEngine(this) }
-    private val callback = object : LocationCallback() {
+     private val callback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
             val loc = result.lastLocation ?: return
             val kmh = if (loc.hasSpeed()) (loc.speed * 3.6).coerceAtLeast(0.0) else 0.0
             currentKmh = kmh
             updateHud(effectStudio.style)
+            if (::miniMap.isInitialized) miniMap.update(loc.latitude, loc.longitude)
             if (recording != null) {
-                val previous = lastPoint
-                if (previous != null && loc.accuracy <= 35f && previous.accuracy <= 35f &&
-                    loc.time > previous.time && loc.time - previous.time <= 10000L &&
-                    loc.distanceTo(previous) < 100f && kmh < 130.0) {
-                    distanceMeters += loc.distanceTo(previous)
-                }
-                lastPoint = loc
-                val elapsed = SystemClock.elapsedRealtime() - startElapsed
+                 val elapsed = SystemClock.elapsedRealtime() - startElapsed
                 locationSamples.add("$elapsed,${loc.time},${loc.latitude},${loc.longitude},${String.format(Locale.US,"%.2f",kmh)},${loc.accuracy}")
             }
         }
@@ -128,10 +120,14 @@ class MainActivity : ComponentActivity() {
             scaleType = PreviewView.ScaleType.FILL_CENTER
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
         }
-        selfiePreview = PreviewView(this).apply { scaleType = PreviewView.ScaleType.FILL_CENTER }
+        selfiePreview = PreviewView(this).apply {
+            scaleType = PreviewView.ScaleType.FILL_CENTER
+            clipToOutline = true
+            background = rounded(Color.TRANSPARENT, dp(16).toFloat())
+        }
         speedText = TextView(this).apply {
             text = "--"
-            textSize = 48f
+            textSize = 34f
             setTextColor(Color.WHITE)
             setTypeface(typeface, Typeface.BOLD)
             gravity = Gravity.CENTER
@@ -216,7 +212,7 @@ class MainActivity : ComponentActivity() {
         val speedCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(dp(22), dp(10), dp(22), dp(12))
+            setPadding(dp(16), dp(7), dp(16), dp(8))
             background = rounded(Color.parseColor("#B313151B"), dp(22).toFloat(), Color.parseColor("#55FFFFFF"), dp(1))
             elevation = dp(4).toFloat()
         }
@@ -232,12 +228,12 @@ class MainActivity : ComponentActivity() {
             topMargin = dp(100)
         })
 
-        val pipFrame = FrameLayout(this).apply {
-            background = rounded(Color.parseColor("#181A20"), dp(16).toFloat(), Color.parseColor("#DDFFFFFF"), dp(2))
+        pipFrame = FrameLayout(this).apply {
+            background = rounded(Color.TRANSPARENT, dp(16).toFloat())
             clipToOutline = true
-            elevation = dp(5).toFloat()
         }
         pipFrame.addView(selfiePreview, FrameLayout.LayoutParams(-1, -1))
+        pipFrame.visibility = View.GONE
         root.addView(pipFrame, FrameLayout.LayoutParams(dp(104), dp(142), Gravity.TOP or Gravity.END).apply {
             topMargin = dp(103); rightMargin = dp(16)
         })
@@ -261,14 +257,7 @@ class MainActivity : ComponentActivity() {
         styleUtilityButton(qualityButton)
         styleUtilityButton(lensButton)
 
-        challengesText = TextView(this).apply {
-            setTextColor(Color.parseColor("#BFC1C8"))
-            textSize = 11f
-            text = "Redo för nästa tur"
-            setPadding(dp(2), 0, dp(2), dp(8))
-        }
-        val challengesButton = actionChip("Utmaningar", "♢") { showChallenges() }
-        val studioButton = actionChip("Effekter", "✦") { effectStudio.open() }
+         val studioButton = actionChip("Effekter", "✦") { effectStudio.open() }
         val profilesButton = actionChip("Profiler", "▤") { effectStudio.showProfiles() }
         val shareButton = actionChip("Dela video", "↗") { shareLatestVideo() }
         val liveButton = actionChip("Live", "●") { showLiveSettings() }
@@ -293,7 +282,7 @@ class MainActivity : ComponentActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        listOf(challengesButton, studioButton, profilesButton, shareButton, liveButton, stabilizationButton)
+        listOf(studioButton, profilesButton, shareButton, liveButton, stabilizationButton)
             .forEach { actionRow.addView(it, LinearLayout.LayoutParams(-2, dp(38)).apply { marginEnd = dp(8) }) }
         actionScroller.addView(actionRow)
 
@@ -303,12 +292,20 @@ class MainActivity : ComponentActivity() {
             background = rounded(Color.parseColor("#F0111319"), dp(24).toFloat(), Color.parseColor("#33FFFFFF"), dp(1))
             elevation = dp(8).toFloat()
         }
-        bottomPanel.addView(challengesText)
-        bottomPanel.addView(quickControls, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+         bottomPanel.addView(quickControls, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
         bottomPanel.addView(actionScroller, LinearLayout.LayoutParams(-1, dp(40)).apply { bottomMargin = dp(12) })
         bottomPanel.addView(recordButton, LinearLayout.LayoutParams(-1, dp(54)))
         root.addView(bottomPanel, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply {
             leftMargin = dp(12); rightMargin = dp(12); bottomMargin = dp(18)
+        })
+
+        miniMap = RoadMiniMapView(this)
+        gForceView = GForceOverlayView(this)
+        root.addView(miniMap, FrameLayout.LayoutParams(dp(118), dp(118), Gravity.BOTTOM or Gravity.START).apply {
+            leftMargin = dp(14); bottomMargin = dp(205)
+        })
+        root.addView(gForceView, FrameLayout.LayoutParams(dp(80), dp(80), Gravity.BOTTOM or Gravity.END).apply {
+            rightMargin = dp(18); bottomMargin = dp(224)
         })
 
         setContentView(root)
@@ -640,12 +637,7 @@ class MainActivity : ComponentActivity() {
         var pending = capture.output.prepareRecording(this, options)
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) pending = pending.withAudioEnabled()
         locationSamples.clear()
-        distanceMeters = 0.0
-        lastPoint = null
-        recordingDual = frontCapture != null
-        challengeEngine.startSession()
-        challengesText.text = challengeEngine.activeDescription()
-        locationSamples.add("elapsed_ms,utc_ms,latitude,longitude,speed_kmh,accuracy_m")
+         locationSamples.add("elapsed_ms,utc_ms,latitude,longitude,speed_kmh,accuracy_m")
         startElapsed = SystemClock.elapsedRealtime()
         // Separate front MP4 is used instead of falsely claiming a composited picture-in-picture MP4.
         frontCapture?.let { front ->
@@ -678,12 +670,6 @@ class MainActivity : ComponentActivity() {
                     if (!event.hasError()) {
                         saveTelemetry()
                         stabilizer.enqueue(event.outputResults.outputUri, stabilization) { uri, message -> if (!isDestroyed) { if (uri != null && lastVideoUri == event.outputResults.outputUri) lastVideoUri = uri; Toast.makeText(this, message, Toast.LENGTH_LONG).show() } }
-                        val seconds = ((SystemClock.elapsedRealtime() - startElapsed) / 1000L).coerceAtLeast(0)
-                        val report = challengeEngine.finishSession(distanceMeters, seconds, recordingDual)
-                        challengesText.text = report
-                        AlertDialog.Builder(this).setTitle("Tur avslutad • XP")
-                            .setMessage("Sträcka: %.2f km\nTid: %d min\n\n%s".format(Locale.getDefault(), distanceMeters / 1000.0, seconds / 60, report))
-                            .setPositiveButton("OK", null).show()
                     }
                 }
             }
@@ -733,12 +719,6 @@ class MainActivity : ComponentActivity() {
             }.show()
     }
 
-    private fun showChallenges() {
-        AlertDialog.Builder(this).setTitle("Utmaningar & XP")
-            .setMessage("Totalt: ${challengeEngine.totalXp()} XP\n\n${challengeEngine.activeDescription()}\n\nMål kontrolleras efter avslutad inspelning. Inga hastighetsutmaningar.")
-            .setPositiveButton("OK", null).show()
-    }
-
     private fun stopRecording() { recording?.stop(); frontRecording?.stop() }
     private fun saveTelemetry() {
         // GPS sidecar CSV; not burned into video in this MVP.
@@ -748,5 +728,5 @@ class MainActivity : ComponentActivity() {
             contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(locationSamples.joinToString("\n")) }
         } catch (e: Exception) { statusText.text = "Video sparad; GPS-logg kunde inte sparas" }
     }
-    override fun onDestroy() { recording?.stop(); frontRecording?.stop(); locationClient.removeLocationUpdates(callback); super.onDestroy() }
+    override fun onDestroy() { recording?.stop(); frontRecording?.stop(); locationClient.removeLocationUpdates(callback); if (::miniMap.isInitialized) miniMap.shutdown(); super.onDestroy() }
 }
