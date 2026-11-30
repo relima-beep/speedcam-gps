@@ -139,7 +139,10 @@ class MainActivity : ComponentActivity() {
         }
         statusText = TextView(this).apply {
             text = "Kamera startar…"
-            textSize = 12f
+            textSize = 10f
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            maxWidth = dp(148)
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
             setPadding(dp(12), dp(8), dp(12), dp(8))
@@ -240,7 +243,7 @@ class MainActivity : ComponentActivity() {
         })
 
         cameraModeButton = Button(this).apply {
-            text = if (dualEnabled) "DUBBELKAMERA" else "ENKELKAMERA"
+            text = if (dualEnabled) "DUBBEL PÅ" else "DUBBEL AV"
             isAllCaps = false
             setOnClickListener { if (recording == null) { dualEnabled = !dualEnabled; bindCamera() } }
         }
@@ -603,18 +606,18 @@ class MainActivity : ComponentActivity() {
                         provider.bindToLifecycle(listOf(rearConfig, frontConfig))
                         frontCapture = frontVideo
                         selfiePreview.visibility = android.view.View.VISIBLE
-                        statusText.text = "Dubbelkamera redo • GPS • kamerastabilisering av"
+                        statusText.text = "DUBBEL PÅ · GPS KLAR"
                     } catch (dualError: Exception) {
                         provider.unbindAll()
                         provider.bindToLifecycle(this, selectedSelector, mainPreview, mainVideo)
-                        statusText.text = "${selected.label} • enkelkamera • kamerastabilisering av"
+                        statusText.text = "ENKELKAMERA · GPS KLAR"
                     }
                 } else {
                     provider.bindToLifecycle(this, selectedSelector, mainPreview, mainVideo)
                     statusText.text = if (selectedIsBack && dualEnabled) {
-                        "${selected.label} • dubbelkamera stöds inte • kamerastabilisering av"
+                        "DUBBEL EJ STÖDD"
                     } else {
-                        "${selected.label} • kamerastabilisering av"
+                        "KAMERA KLAR"
                     }
                 }
                 cameraModeButton.text = if (frontCapture != null) "DUBBEL PÅ" else "DUBBEL AV"
@@ -666,7 +669,7 @@ class MainActivity : ComponentActivity() {
         }
         recording = pending.start(ContextCompat.getMainExecutor(this)) { event ->
             when (event) {
-                is VideoRecordEvent.Start -> { setRecordingUi(true); statusText.text = "REC • mikrofon aktiv • musik kan fortsätta" }
+                is VideoRecordEvent.Start -> { setRecordingUi(true); statusText.text = "REC • LJUD PÅ" }
                 is VideoRecordEvent.Finalize -> {
                     recording = null
                     setRecordingUi(false)
