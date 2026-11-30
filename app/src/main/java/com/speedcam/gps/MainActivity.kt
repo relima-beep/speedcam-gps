@@ -9,6 +9,12 @@ import android.widget.Toast
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.SystemClock
+import android.os.Handler
+import android.os.Looper
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.provider.MediaStore
 import android.view.Gravity
 import android.view.ViewGroup
@@ -53,7 +59,7 @@ import com.google.android.gms.location.Priority
 import java.util.Locale
 
 /** MVP: rear-camera video + microphone + live GPS HUD. Does not request audio focus. */
-class MainActivity : ComponentActivity() {
+class MainActivity : ComponentActivity(), SensorEventListener {
     private data class CameraLens(
         val cameraId: String,
         val logicalCameraId: String,
@@ -79,13 +85,22 @@ class MainActivity : ComponentActivity() {
     private var dualEnabled = true
     private var concurrentSupported = false
     private lateinit var speedText: TextView
-    private lateinit var effectStudio: EffectStudio
     private lateinit var effectTint: View
     private lateinit var frameText: TextView
     private lateinit var stickerText: TextView
     private var currentKmh = 0.0
     private lateinit var statusText: TextView
-    private lateinit var recordButton: Button
+    private lateinit var blackScreenOverlay: View
+    private var blackScreenEnabled = false
+    private var savedScreenBrightness = -1f
+    private var savedSystemUiVisibility = 0
+    private val incidentHandler = Handler(Looper.getMainLooper())
+    private val sensorManager by lazy { getSystemService(SENSOR_SERVICE) as SensorManager }
+    private var lastAccelerationMagnitude = 9.8f
+    private var freeFallTimestamp = 0L
+    private var lastIncidentTimestamp = 0L
+    private var incidentStopAt = 0L
+    private var incidentCountdown: Runnable? = null    private lateinit var recordButton: Button
     private var videoCapture: VideoCapture<Recorder>? = null
     private var recording: Recording? = null
     private val locationClient by lazy { LocationServices.getFusedLocationProviderClient(this) }
@@ -119,7 +134,6 @@ class MainActivity : ComponentActivity() {
         window.statusBarColor = Color.TRANSPARENT
         window.navigationBarColor = Color.rgb(12, 13, 17)
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-        effectStudio = EffectStudio(this) { updateHud(it) }
         previewView = PreviewView(this).apply {
             scaleType = PreviewView.ScaleType.FILL_CENTER
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
@@ -297,6 +311,14 @@ class MainActivity : ComponentActivity() {
             rightMargin = dp(18); bottomMargin = dp(224)
         })
 
+        blackScreenOverlay = View(this).apply {
+            setBackgroundColor(Color.BLACK)
+            visibility = View.GONE
+            isClickable = true
+            contentDescription = "Tryck för att visa SpeedCam igen"
+            setOnClickListener { restoreCameraScreen() }
+        }
+        root.addView(blackScreenOverlay, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
         updateHud(effectStudio.style)
         permissionLauncher.launch(arrayOf(
@@ -338,68 +360,34 @@ class MainActivity : ComponentActivity() {
         val options = arrayOf(
             "Videokvalitet och filstorlek",
             "Digital stabilisering för inspelning",
-            "Effekter och filter",
-            "Sparade profiler",
             "Välj kamera och lins",
             "Senaste filmerna",
             "Dela senaste video",
-            "Livestream-inställningar"
+            "Livestream-inställningar",
+            "Svart skärm under inspelning"
         )
         AlertDialog.Builder(this).setTitle("Inställningar")
             .setItems(options) { _, index -> when (index) {
                 0 -> showVideoQualitySettings()
                 1 -> RecordingStabilizer.showSettings(this)
-                2 -> effectStudio.open()
-                3 -> effectStudio.showProfiles()
-                4 -> showCameraLensPicker()
-                5 -> showRecentVideos()
-                6 -> shareLatestVideo()
-                7 -> showLiveSettings()
+                2 -> showCameraLensPicker()
+                3 -> showRecentVideos()
+                4 -> shareLatestVideo()
+                5 -> showLiveSettings()
+                6 -> toggleBlackScreen()
             } }.setNegativeButton("Stäng", null).show()
     }
 
-    /** Preview HUD; the finished MP4 is composited by the export worker. */
-    private fun updateHud(style: EffectStyle) {
+    /** Live camera HUD without decorative filters, stickers, or frame overlays. */
+    private fun updateHud() {
         if (!::speedText.isInitialized || !::effectTint.isInitialized) return
-        val tint = when (style.filter) {
-            "Cinematic" -> 0x263E7997
-            "Svartvitt" -> 0x55777777 // tint preview, not true grayscale
-            "Neon Night" -> 0x443A12B8
-            "Retro VHS" -> 0x448A6735
-            "Varm" -> 0x33FF8800
-            "Kall" -> 0x3355BBFF
-            else -> Color.TRANSPARENT
-        }
-        effectTint.setBackgroundColor(tint)
-        frameText.text = when (style.frame) {
-            "Racing" -> "▌ RACING CAM ▐"
-            "Neon" -> "✦ NEON RIDER ✦"
-            "Retro" -> "● REC  VHS"
-            "Minimal" -> "GPS CAM"
-            else -> ""
-        }
-        frameText.setBackgroundColor(when (style.frame) {
-            "Racing" -> 0xBB8B0000.toInt()
-            "Neon" -> 0xBB4B0082.toInt()
-            "Retro" -> 0xAA3D342A.toInt()
-            else -> Color.TRANSPARENT
-        })
-        stickerText.text = when (style.sticker) {
-            "REC" -> "● REC"
-            "Stjärnor" -> "★ ★"
-            "Blixt" -> "⚡"
-            "Trofé" -> "🏆"
-            else -> ""
-        }
-        speedText.visibility = if (style.speedometer == "Dold") View.GONE else View.VISIBLE
-        speedText.text = when (style.speedometer) {
-            "Analog" -> String.format(Locale.getDefault(), "◉ %.0f km/h", currentKmh)
-            "Båda" -> String.format(Locale.getDefault(), "◉  %.0f km/h", currentKmh)
-            else -> String.format(Locale.getDefault(), "%.0f km/h", currentKmh)
-        }
+        effectTint.setBackgroundColor(Color.TRANSPARENT)
+        frameText.visibility = View.GONE
+        stickerText.visibility = View.GONE
+        speedText.visibility = View.VISIBLE
+        speedText.text = String.format(Locale.getDefault(), "%.0f km/h", currentKmh)
         speedText.setTypeface(null, Typeface.BOLD)
     }
-
     private fun makeVideoCapture(cameraInfo: androidx.camera.core.CameraInfo): Pair<Preview, VideoCapture<Recorder>> {
         val camera2Info = Camera2CameraInfo.from(cameraInfo)
         val videoModes = camera2Info.getCameraCharacteristic(
