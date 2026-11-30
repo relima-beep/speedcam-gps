@@ -38,14 +38,16 @@ class RoadMiniMapView(context: Context) : View(context) {
     @Volatile private var roads: List<Road> = emptyList()
     private var fetchedFor: Point? = null
     private var fetchedAt = 0L
+    private var bearingDegrees = 0f
 
     init {
         contentDescription = "GPS-markör och vägar"
         setWillNotDraw(false)
     }
 
-    fun update(latitude: Double, longitude: Double) {
+    fun update(latitude: Double, longitude: Double, bearing: Float? = null) {
         val next = Point(latitude, longitude)
+        if (bearing != null && bearing.isFinite()) bearingDegrees = (bearing % 360f + 360f) % 360f
         center = next
         val old = fetchedFor
         val moved = old == null || distanceMeters(old, next) > 220.0
@@ -138,7 +140,10 @@ class RoadMiniMapView(context: Context) : View(context) {
         markerPaint.color = 0xCC11151B.toInt()
         canvas.drawCircle(cx, cy, 8f * density, markerPaint)
         markerPaint.color = 0xFFFFFFFF.toInt()
+        canvas.save()
+        canvas.rotate(bearingDegrees, cx, cy)
         canvas.drawPath(arrow, markerPaint)
+        canvas.restore()
         canvas.drawText("© OpenStreetMap", 4f * density, height - 3f * density, labelPaint)
         canvas.restore()
     }
