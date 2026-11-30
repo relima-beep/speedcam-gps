@@ -98,7 +98,7 @@ class MainActivity : ComponentActivity() {
             val kmh = if (loc.hasSpeed()) (loc.speed * 3.6).coerceAtLeast(0.0) else 0.0
             currentKmh = kmh
             updateHud(effectStudio.style)
-            if (::miniMap.isInitialized) miniMap.update(loc.latitude, loc.longitude)
+            if (::miniMap.isInitialized) miniMap.update(loc.latitude, loc.longitude, if (loc.hasBearing()) loc.bearing else null)
             if (recording != null) {
                  val elapsed = SystemClock.elapsedRealtime() - startElapsed
                 locationSamples.add("$elapsed,${loc.time},${loc.latitude},${loc.longitude},${String.format(Locale.US,"%.2f",kmh)},${loc.accuracy}")
