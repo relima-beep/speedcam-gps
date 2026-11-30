@@ -120,44 +120,234 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.statusBarColor = Color.TRANSPARENT
+        window.navigationBarColor = Color.rgb(12, 13, 17)
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
         effectStudio = EffectStudio(this) { updateHud(it) }
-        previewView = PreviewView(this)
+        previewView = PreviewView(this).apply {
+            scaleType = PreviewView.ScaleType.FILL_CENTER
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+        }
         selfiePreview = PreviewView(this).apply { scaleType = PreviewView.ScaleType.FILL_CENTER }
-        speedText = TextView(this).apply { text = "-- km/h"; textSize = 34f; setTextColor(0xffffffff.toInt()); setBackgroundColor(0x99000000.toInt()); setPadding(24, 12, 24, 12) }
-        statusText = TextView(this).apply { text = "Redo – musikappar lämnas ostörda"; setTextColor(0xffffffff.toInt()); setBackgroundColor(0x99000000.toInt()); setPadding(12, 8, 12, 8) }
-        recordButton = Button(this).apply { text = "Starta inspelning"; setOnClickListener { if (recording == null) startRecording() else stopRecording() } }
-        val root = FrameLayout(this)
+        speedText = TextView(this).apply {
+            text = "--"
+            textSize = 48f
+            setTextColor(Color.WHITE)
+            setTypeface(typeface, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            letterSpacing = -0.04f
+        }
+        statusText = TextView(this).apply {
+            text = "Kamera startar…"
+            textSize = 12f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = rounded(Color.parseColor("#CC17191F"), dp(24).toFloat())
+        }
+        recordButton = Button(this).apply {
+            text = "STARTA INSPELNING"
+            textSize = 14f
+            letterSpacing = 0.06f
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(dp(18), 0, dp(18), 0)
+            stateListAnimator = null
+            background = rounded(Color.parseColor("#D8323F"), dp(18).toFloat())
+            elevation = dp(3).toFloat()
+            setOnClickListener { if (recording == null) startRecording() else stopRecording() }
+        }
+
+        val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         root.addView(previewView, FrameLayout.LayoutParams(-1, -1))
+
         effectTint = View(this).apply { isClickable = false }
         root.addView(effectTint, FrameLayout.LayoutParams(-1, -1))
-        frameText = TextView(this).apply { setTextColor(Color.WHITE); textSize = 16f; setPadding(18, 8, 18, 8) }
-        root.addView(frameText, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply { topMargin = 50 })
-        stickerText = TextView(this).apply { setTextColor(Color.WHITE); textSize = 24f; setPadding(18, 8, 18, 8) }
+
+        // Soft edge shading keeps the camera readable without covering the live picture.
+        val shade = View(this).apply {
+            isClickable = false
+            background = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(0x99090A0E.toInt(), 0x00090A0E, 0x00090A0E, 0xE6090A0E.toInt())
+            )
+        }
+        root.addView(shade, FrameLayout.LayoutParams(-1, -1))
+
+        frameText = TextView(this).apply {
+            setTextColor(Color.WHITE); textSize = 13f; setTypeface(typeface, Typeface.BOLD)
+            letterSpacing = 0.08f; setPadding(dp(12), dp(8), dp(12), dp(8))
+        }
+        root.addView(frameText, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply {
+            leftMargin = dp(18); topMargin = dp(62)
+        })
+        stickerText = TextView(this).apply {
+            setTextColor(Color.WHITE); textSize = 22f; setPadding(dp(12), dp(8), dp(12), dp(8))
+        }
         root.addView(stickerText, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_VERTICAL or Gravity.END))
-        root.addView(selfiePreview, FrameLayout.LayoutParams(resources.displayMetrics.widthPixels / 3, resources.displayMetrics.heightPixels / 4, Gravity.TOP or Gravity.END).apply { topMargin = 150; rightMargin = 18 })
-        cameraModeButton = Button(this).apply { text = "Dubbelkamera: auto"; setOnClickListener { if (recording == null) { dualEnabled = !dualEnabled; bindCamera() } } }
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(8))
+        }
+        val brand = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        brand.addView(TextView(this).apply {
+            text = "SPEEDCAM"
+            textSize = 19f
+            letterSpacing = 0.12f
+            setTextColor(Color.WHITE)
+            setTypeface(typeface, Typeface.BOLD)
+        })
+        brand.addView(TextView(this).apply {
+            text = "GPS CAMERA"
+            textSize = 9f
+            letterSpacing = 0.22f
+            setTextColor(Color.parseColor("#B9BBC2"))
+        })
+        header.addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(statusText)
+        root.addView(header, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply { topMargin = dp(31) })
+
+        val speedCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(22), dp(10), dp(22), dp(12))
+            background = rounded(Color.parseColor("#B313151B"), dp(22).toFloat(), Color.parseColor("#55FFFFFF"), dp(1))
+            elevation = dp(4).toFloat()
+        }
+        speedCard.addView(speedText)
+        speedCard.addView(TextView(this).apply {
+            text = "KM/H  ·  LIVE GPS"
+            textSize = 10f
+            letterSpacing = 0.17f
+            setTextColor(Color.parseColor("#D2D3D8"))
+            gravity = Gravity.CENTER
+        })
+        root.addView(speedCard, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+            topMargin = dp(100)
+        })
+
+        val pipFrame = FrameLayout(this).apply {
+            background = rounded(Color.parseColor("#181A20"), dp(16).toFloat(), Color.parseColor("#DDFFFFFF"), dp(2))
+            clipToOutline = true
+            elevation = dp(5).toFloat()
+        }
+        pipFrame.addView(selfiePreview, FrameLayout.LayoutParams(-1, -1))
+        root.addView(pipFrame, FrameLayout.LayoutParams(dp(104), dp(142), Gravity.TOP or Gravity.END).apply {
+            topMargin = dp(103); rightMargin = dp(16)
+        })
+
+        cameraModeButton = Button(this).apply {
+            text = if (dualEnabled) "DUBBELKAMERA" else "ENKELKAMERA"
+            isAllCaps = false
+            setOnClickListener { if (recording == null) { dualEnabled = !dualEnabled; bindCamera() } }
+        }
         qualityButton = Button(this).apply {
             text = qualityButtonLabel()
+            isAllCaps = false
             setOnClickListener { showVideoQualitySettings() }
         }
-        lensButton = Button(this).apply { text = "Väljer kamera…"; setOnClickListener { showCameraLensPicker() } }
-        root.addView(speedText, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = 50 })
-        challengesText = TextView(this).apply {
-            setTextColor(Color.WHITE); setBackgroundColor(0x99000000.toInt()); setPadding(12, 8, 12, 8)
-            text = "Utmaningar visas efter inspelningen"
+        lensButton = Button(this).apply {
+            text = "Väljer kamera…"
+            isAllCaps = false
+            setOnClickListener { showCameraLensPicker() }
         }
-        val challengesButton = Button(this).apply { text = "Utmaningar & XP"; setOnClickListener { showChallenges() } }
-        val studioButton = Button(this).apply { text = "Effektstudio"; setOnClickListener { effectStudio.open() } }
-        val profilesButton = Button(this).apply { text = "Mina profiler"; setOnClickListener { effectStudio.showProfiles() } }
-        val shareButton = Button(this).apply { text = "Dela senaste video"; setOnClickListener { shareLatestVideo() } }
-        val liveButton = Button(this).apply { text = "Live • inställningar (beta)"; setOnClickListener { showLiveSettings() } }
-        val stabilizationButton = Button(this).apply { text = "Inställningar • stabilisering"; setOnClickListener { RecordingStabilizer.showSettings(this@MainActivity) } }
-        val bottom = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; addView(statusText); addView(challengesText); addView(challengesButton); addView(cameraModeButton); addView(qualityButton); addView(lensButton); addView(studioButton); addView(profilesButton); addView(shareButton); addView(liveButton); addView(stabilizationButton); addView(recordButton) }
-        root.addView(bottom, FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM).apply { bottomMargin = 50 })
+        styleUtilityButton(cameraModeButton)
+        styleUtilityButton(qualityButton)
+        styleUtilityButton(lensButton)
+
+        challengesText = TextView(this).apply {
+            setTextColor(Color.parseColor("#BFC1C8"))
+            textSize = 11f
+            text = "Redo för nästa tur"
+            setPadding(dp(2), 0, dp(2), dp(8))
+        }
+        val challengesButton = actionChip("Utmaningar", "♢") { showChallenges() }
+        val studioButton = actionChip("Effekter", "✦") { effectStudio.open() }
+        val profilesButton = actionChip("Profiler", "▤") { effectStudio.showProfiles() }
+        val shareButton = actionChip("Dela video", "↗") { shareLatestVideo() }
+        val liveButton = actionChip("Live", "●") { showLiveSettings() }
+        val stabilizationButton = actionChip("Stabilisering", "⌁") {
+            RecordingStabilizer.showSettings(this@MainActivity)
+        }
+
+        val quickControls = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        quickControls.addView(lensButton, LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(6) })
+        quickControls.addView(cameraModeButton, LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(6) })
+        quickControls.addView(qualityButton, LinearLayout.LayoutParams(0, dp(42), 1f))
+
+        val actionScroller = android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            clipToPadding = false
+            setPadding(0, 0, dp(4), 0)
+        }
+        val actionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        listOf(challengesButton, studioButton, profilesButton, shareButton, liveButton, stabilizationButton)
+            .forEach { actionRow.addView(it, LinearLayout.LayoutParams(-2, dp(38)).apply { marginEnd = dp(8) }) }
+        actionScroller.addView(actionRow)
+
+        val bottomPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(15), dp(16), dp(14))
+            background = rounded(Color.parseColor("#F0111319"), dp(24).toFloat(), Color.parseColor("#33FFFFFF"), dp(1))
+            elevation = dp(8).toFloat()
+        }
+        bottomPanel.addView(challengesText)
+        bottomPanel.addView(quickControls, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+        bottomPanel.addView(actionScroller, LinearLayout.LayoutParams(-1, dp(40)).apply { bottomMargin = dp(12) })
+        bottomPanel.addView(recordButton, LinearLayout.LayoutParams(-1, dp(54)))
+        root.addView(bottomPanel, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply {
+            leftMargin = dp(12); rightMargin = dp(12); bottomMargin = dp(18)
+        })
+
         setContentView(root)
         updateHud(effectStudio.style)
-        permissionLauncher.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO, Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+        permissionLauncher.launch(arrayOf(
+            Manifest.permission.CAMERA,
+            Manifest.permission.RECORD_AUDIO,
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ))
     }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun rounded(color: Int, radius: Float, strokeColor: Int = Color.TRANSPARENT, strokeWidth: Int = 0): android.graphics.drawable.GradientDrawable =
+        android.graphics.drawable.GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = radius
+            if (strokeWidth > 0) setStroke(strokeWidth, strokeColor)
+        }
+
+    private fun styleUtilityButton(button: Button) {
+        button.textSize = 10f
+        button.letterSpacing = 0.02f
+        button.setTextColor(Color.WHITE)
+        button.setTypeface(button.typeface, Typeface.BOLD)
+        button.setPadding(dp(6), 0, dp(6), 0)
+        button.stateListAnimator = null
+        button.background = rounded(Color.parseColor("#D91C1F27"), dp(13).toFloat(), Color.parseColor("#303F424B"), dp(1))
+    }
+
+    private fun actionChip(label: String, icon: String, action: () -> Unit): TextView =
+        TextView(this).apply {
+            text = "$icon  $label"
+            textSize = 11f
+            letterSpacing = 0.01f
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#ECECF0"))
+            setPadding(dp(12), 0, dp(12), 0)
+            background = rounded(Color.parseColor("#24272F"), dp(18).toFloat())
+            setOnClickListener { action() }
+        }
 
     /** Live UI decoration only. Exported MP4 is not composited in v5. */
     private fun updateHud(style: EffectStyle) {
