@@ -100,7 +100,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private var freeFallTimestamp = 0L
     private var lastIncidentTimestamp = 0L
     private var incidentStopAt = 0L
-    private var incidentCountdown: Runnable? = null    private lateinit var recordButton: Button
+    private var incidentCountdown: Runnable? = null
+    private lateinit var recordButton: Button
     private var videoCapture: VideoCapture<Recorder>? = null
     private var recording: Recording? = null
     private val locationClient by lazy { LocationServices.getFusedLocationProviderClient(this) }
