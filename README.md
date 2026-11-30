@@ -1,36 +1,16 @@
-# SpeedCam GPS v7 — Android Studio source (experimental)
+# SpeedCam – återställningspaket (förberedelse för v10.19)
 
-## Implemented in source
-- CameraX rear camera MP4 with microphone audio when permitted.
-- Attempts simultaneous front and rear camera capture as **two separate MP4 files** on supported devices; falls back to rear-only.
-- Live GPS km/h overlay **in preview only**, and CSV telemetry.
-- Requests electronic and optical camera stabilization OFF for preview and video capture.
-- Camera picker lists rear physical lenses exposed by Android, other available rear cameras, and front cameras. A logical multi-camera can select its physical lens where the device exposes it.
-- No intentional audio focus request to pause Spotify. Concurrent music and microphone behavior varies by device and music app.
-- Effect Studio preview, named saved profiles, and Android MP4 sharing.
-- **New in v7:** 3 random, safe goals per recording; distance, recording duration and dual-camera challenges; persistent XP and post-ride summary. Distance is an approximate GPS estimate and may drift.
+Det här är inte en ny APK eller ett färdigt Android Studio-projekt. Original-APK:erna v10.10 och v10.15 är oförändrade. Ändringsarkiven är tidigare sparade filer. v10.18-arkivet är endast referens för stabiliseringskoden och ska INTE ersätta originalets gränssnitt.
 
-## Not yet implemented
-- GPS speed, frames, stickers, and filters **burned into exported video**.
-- One combined picture-in-picture MP4; the two camera files are separate.
-- Actual RTMPS live streaming (the live settings dialog is only a placeholder).
-- Screen-off recording, robust background operation, and full device compatibility testing.
-- Signed APK. This archive is **source code, not an APK**. It has not been compiled or tested on a device in this environment.
+## Återställ kod på GitHub
+1. Skapa ett nytt privat repo, exempelvis speedcam-recovery. Använd inte befintliga speedcam-gps.
+2. Packa upp detta arkiv och ladda upp original/, andringar/, README.md och .github/workflows/recover.yml till repots rot. Den dolda mappen .github måste följa med; skapa annars filen med exakt sökväg via Add file > Create new file.
+3. Öppna Actions > Recover SpeedCam source > Run workflow.
+4. Om körningen lyckas, hämta artefakten SpeedCam-recovered-source. Den innehåller apktool-avkodade resurser och Smali samt JADX:s Java-rekonstruktion. JADX kan ge ofullständiga metoder; Smali är den mer trogna representationen.
+5. Ladda upp artefaktens zip i chatten för vidare analys. Installera inte om någon APK i detta steg.
 
-## Build
-Open in Android Studio, install Android SDK 35 and JDK 17, sync Gradle, then Build > Build APK(s). Dependencies require internet. CameraX concurrent recording may require device-specific fixes. Minimum Android 10 (API 29). For Android 15+ permission and audio behavior varies by device.
+## Vidare ändringar
+Jämför v10.15 med v10.10 för att bevara NordicFrame, NordicStyle och inställningsdialogen. Undersök MapPainter, MiniMapView och RecordedMapOverlay; vägdata kommer från en extern Overpass-tjänst och kan saknas av nätverks- eller cacheorsaker. Integrera valbar stabilisering i videoexporten före HUD-kompositionen, inte i preview. Spara alltid originalvideo och testa ljud, dubbelkamera och kartan.
 
-## v7 changes
-- `ChallengeEngine.kt`: offline random goals and XP persistence.
-- `MainActivity.kt`: GPS distance accumulation and ride-end XP dialog.
-
-## v8: Build APK on GitHub Actions
-This version adds `.github/workflows/build-apk.yml` to attempt a debug APK build on GitHub's hosted Android build environment. It does **not** mean the app has compiled successfully. Upload the **contents** of this project folder to the root of a GitHub repository, open **Actions → Build SpeedCam GPS APK → Run workflow**, and after a successful run download the `SpeedCamGPS-debug-APK` artifact. Extract it to get `app-debug.apk` for testing. A build failure means code fixes are required before an APK exists.
-
-The GitHub debug APK is for testing, not Play Store release. Do not install APKs from untrusted sources. Permissions and dual-camera functionality vary by device. GPS speed is only shown in preview, not burned into MP4; RTMPS streaming and combined PiP MP4 remain unimplemented.
-
-## Camera update in this source copy
-- Added a camera/lens picker. It uses physical camera IDs reported by Android and stores the selected camera for the next launch.
-- Electronic video stabilization and optical stabilization are explicitly requested OFF for preview and recording.
-- A recording uses the selected lens. The phone's camera HAL may still apply its own processing, and manufacturers may hide some lenses from third-party apps. Simultaneous lens capture depends on the phone; the existing front/rear dual mode still requires device support.
-- This source copy is based on the supplied v8 project, not the later v10.13/v10.15 APK. It has not been compiled or tested on a physical phone in this workspace.
+## Status
+APK-filerna har inspekterats lokalt: klassdefinitioner för ram, karta, export och galleri finns i båda; separata G-mätar-, maxhastighets- och vindfilterklasser finns i v10.15. Apktool/JADX och Android SDK saknas i den aktuella miljön och nätverksåtkomst från byggmiljön saknas. Därför är arbetsflödet inte provkört och ingen ny APK har skapats. Inga ändringar på befintligt GitHub-repo.

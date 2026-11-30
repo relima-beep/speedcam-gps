@@ -1,0 +1,33 @@
+name: Recover SpeedCam source
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  recover:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Fetch decoding tools
+        run: |
+          curl --fail --location --retry 3 https://github.com/iBotPeaches/Apktool/releases/download/v2.12.1/apktool_2.12.1.jar -o /tmp/apktool.jar
+          curl --fail --location --retry 3 https://github.com/skylot/jadx/releases/download/v1.5.1/jadx-1.5.1.zip -o /tmp/jadx.zip
+          unzip -q /tmp/jadx.zip -d /tmp/jadx
+      - name: Decode original APKs
+        run: |
+          mkdir -p recovered
+          for version in 10.10 10.15; do
+            apk="original/SpeedCam-GPS-v${version}-test.apk"
+            java -jar /tmp/apktool.jar d -f "$apk" -o "recovered/v${version}/apktool"
+            /tmp/jadx/bin/jadx --show-bad-code --no-res -d "recovered/v${version}/jadx" "$apk" || test -d "recovered/v${version}/jadx/sources/com/speedcam/gps"
+          done
+          cp -r andringar recovered/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SpeedCam-recovered-source
+          path: recovered/
+          if-no-files-found: error
