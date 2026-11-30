@@ -18,6 +18,8 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
@@ -67,7 +69,6 @@ class MainActivity : ComponentActivity() {
     private lateinit var miniMap: RoadMiniMapView
     private lateinit var gForceView: GForceOverlayView
     private lateinit var cameraModeButton: Button
-    private lateinit var qualityButton: Button
     private lateinit var lensButton: Button
     private var cameraLenses: List<CameraLens> = emptyList()
     private var selectedCameraId: String? = null
@@ -89,6 +90,7 @@ class MainActivity : ComponentActivity() {
     private var recording: Recording? = null
     private val locationClient by lazy { LocationServices.getFusedLocationProviderClient(this) }
     private val locationSamples = mutableListOf<String>()
+    private val hudSamples = mutableListOf<SpeedCamHudSample>()
     private var lastVideoUri: android.net.Uri? = null
     private var startElapsed = 0L
     private val stabilizer by lazy { StabilizedVideoExporter(applicationContext) }
@@ -102,6 +104,8 @@ class MainActivity : ComponentActivity() {
             if (recording != null) {
                  val elapsed = SystemClock.elapsedRealtime() - startElapsed
                 locationSamples.add("$elapsed,${loc.time},${loc.latitude},${loc.longitude},${String.format(Locale.US,"%.2f",kmh)},${loc.accuracy}")
+                val g = if (::gForceView.isInitialized) gForceView.currentMagnitudeG else 0f
+                hudSamples.add(SpeedCamHudSample(elapsed, loc.latitude, loc.longitude, kmh, g))
             }
         }
     }
@@ -243,48 +247,26 @@ class MainActivity : ComponentActivity() {
             isAllCaps = false
             setOnClickListener { if (recording == null) { dualEnabled = !dualEnabled; bindCamera() } }
         }
-        qualityButton = Button(this).apply {
-            text = qualityButtonLabel()
-            isAllCaps = false
-            setOnClickListener { showVideoQualitySettings() }
-        }
         lensButton = Button(this).apply {
             text = "LINS"
             isAllCaps = false
             setOnClickListener { showCameraLensPicker() }
         }
         styleUtilityButton(cameraModeButton)
-        styleUtilityButton(qualityButton)
         styleUtilityButton(lensButton)
-
-         val studioButton = actionChip("Effekter", "✦") { effectStudio.open() }
-        val profilesButton = actionChip("Profiler", "▤") { effectStudio.showProfiles() }
-        val shareButton = actionChip("Dela video", "↗") { shareLatestVideo() }
-        val liveButton = actionChip("Live", "●") { showLiveSettings() }
-        val stabilizationButton = actionChip("Stabilisering", "⌁") {
-            RecordingStabilizer.showSettings(this@MainActivity)
+        val settingsButton = Button(this).apply {
+            text = "⚙  INSTÄLLNINGAR"
+            isAllCaps = false
+            setOnClickListener { showSettingsMenu() }
         }
+        styleUtilityButton(settingsButton)
 
         val quickControls = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
         quickControls.addView(lensButton, LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(6) })
-        quickControls.addView(cameraModeButton, LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(6) })
-        quickControls.addView(qualityButton, LinearLayout.LayoutParams(0, dp(42), 1f))
-
-        val actionScroller = android.widget.HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            clipToPadding = false
-            setPadding(0, 0, dp(4), 0)
-        }
-        val actionRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        listOf(studioButton, profilesButton, shareButton, liveButton, stabilizationButton)
-            .forEach { actionRow.addView(it, LinearLayout.LayoutParams(-2, dp(38)).apply { marginEnd = dp(8) }) }
-        actionScroller.addView(actionRow)
+        quickControls.addView(cameraModeButton, LinearLayout.LayoutParams(0, dp(42), 1f))
 
         val bottomPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -292,8 +274,8 @@ class MainActivity : ComponentActivity() {
             background = rounded(Color.parseColor("#F0111319"), dp(24).toFloat(), Color.parseColor("#33FFFFFF"), dp(1))
             elevation = dp(8).toFloat()
         }
-         bottomPanel.addView(quickControls, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
-        bottomPanel.addView(actionScroller, LinearLayout.LayoutParams(-1, dp(40)).apply { bottomMargin = dp(12) })
+        bottomPanel.addView(quickControls, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        bottomPanel.addView(settingsButton, LinearLayout.LayoutParams(-1, dp(42)).apply { bottomMargin = dp(10) })
         bottomPanel.addView(recordButton, LinearLayout.LayoutParams(-1, dp(54)))
         root.addView(bottomPanel, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply {
             leftMargin = dp(12); rightMargin = dp(12); bottomMargin = dp(18)
@@ -345,19 +327,29 @@ class MainActivity : ComponentActivity() {
         button.background = rounded(Color.parseColor("#D91C1F27"), dp(13).toFloat(), Color.parseColor("#303F424B"), dp(1))
     }
 
-    private fun actionChip(label: String, icon: String, action: () -> Unit): TextView =
-        TextView(this).apply {
-            text = "$icon  $label"
-            textSize = 11f
-            letterSpacing = 0.01f
-            gravity = Gravity.CENTER
-            setTextColor(Color.parseColor("#ECECF0"))
-            setPadding(dp(12), 0, dp(12), 0)
-            background = rounded(Color.parseColor("#24272F"), dp(18).toFloat())
-            setOnClickListener { action() }
-        }
+    private fun showSettingsMenu() {
+        val options = arrayOf(
+            "Videokvalitet och filstorlek",
+            "Digital stabilisering för inspelning",
+            "Effekter och filter",
+            "Sparade profiler",
+            "Välj kamera och lins",
+            "Dela senaste video",
+            "Livestream-inställningar"
+        )
+        AlertDialog.Builder(this).setTitle("Inställningar")
+            .setItems(options) { _, index -> when (index) {
+                0 -> showVideoQualitySettings()
+                1 -> RecordingStabilizer.showSettings(this)
+                2 -> effectStudio.open()
+                3 -> effectStudio.showProfiles()
+                4 -> showCameraLensPicker()
+                5 -> shareLatestVideo()
+                6 -> showLiveSettings()
+            } }.setNegativeButton("Stäng", null).show()
+    }
 
-    /** Live UI decoration only. Exported MP4 is not composited in v5. */
+    /** Preview HUD; the finished MP4 is composited by the export worker. */
     private fun updateHud(style: EffectStyle) {
         if (!::speedText.isInitialized || !::effectTint.isInitialized) return
         val tint = when (style.filter) {
@@ -528,20 +520,36 @@ class MainActivity : ComponentActivity() {
 
     private fun videoPrefs() = getSharedPreferences("video_settings", MODE_PRIVATE)
 
-    private fun qualityButtonLabel(): String =
-        if (videoPrefs().getString("recording_quality", "fhd") == "hd") "720p" else "1080p"
-
     private fun showVideoQualitySettings() {
         val isHd = videoPrefs().getString("recording_quality", "fhd") == "hd"
-        val choices = arrayOf("720p – mindre filer", "1080p – standard")
+        val useHevc = videoPrefs().getBoolean("use_hevc", true)
+        val choices = arrayOf(
+            "720p + H.265 – minsta fil",
+            "1080p + H.265 – mindre fil",
+            "1080p + H.264 – bredare kompatibilitet"
+        )
+        val dialogNote = TextView(this).apply {
+            text = "H.265 kodar om videon efter inspelning. Originalet ersätts först när den komprimerade videon har sparats."
+            setPadding(dp(24), dp(4), dp(24), dp(8))
+            setTextColor(Color.DKGRAY)
+            textSize = 12f
+        }
+        val selected = when {
+            isHd -> 0
+            useHevc -> 1
+            else -> 2
+        }
         AlertDialog.Builder(this)
-            .setTitle("Videokvalitet och filstorlek")
-            .setSingleChoiceItems(choices, if (isHd) 0 else 1) { dialog, selected ->
-                videoPrefs().edit().putString("recording_quality", if (selected == 0) "hd" else "fhd").apply()
-                qualityButton.text = qualityButtonLabel()
+            .setTitle("Videokvalitet och encoder")
+            .setView(dialogNote)
+            .setSingleChoiceItems(choices, selected) { dialog, choice ->
+                videoPrefs().edit()
+                    .putString("recording_quality", if (choice == 0) "hd" else "fhd")
+                    .putBoolean("use_hevc", choice != 2)
+                    .apply()
                 dialog.dismiss()
                 if (recording == null) bindCamera()
-                Toast.makeText(this, if (selected == 0) "720p valt – mindre videofiler" else "1080p valt – standardkvalitet", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, choices[choice], Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("Stäng", null)
             .show()
@@ -639,7 +647,8 @@ class MainActivity : ComponentActivity() {
         var pending = capture.output.prepareRecording(this, options)
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) pending = pending.withAudioEnabled()
         locationSamples.clear()
-         locationSamples.add("elapsed_ms,utc_ms,latitude,longitude,speed_kmh,accuracy_m")
+        hudSamples.clear()
+        locationSamples.add("elapsed_ms,utc_ms,latitude,longitude,speed_kmh,accuracy_m")
         startElapsed = SystemClock.elapsedRealtime()
         // Separate front MP4 is used instead of falsely claiming a composited picture-in-picture MP4.
         frontCapture?.let { front ->
@@ -671,7 +680,19 @@ class MainActivity : ComponentActivity() {
                     statusText.text = if (event.hasError()) "Inspelningsfel: ${event.error}" else "Video sparad i Movies/SpeedCamGPS"
                     if (!event.hasError()) {
                         saveTelemetry()
-                        stabilizer.enqueue(event.outputResults.outputUri, stabilization) { uri, message -> if (!isDestroyed) { if (uri != null && lastVideoUri == event.outputResults.outputUri) lastVideoUri = uri; Toast.makeText(this, message, Toast.LENGTH_LONG).show() } }
+                        val sourceUri = event.outputResults.outputUri
+                        val mapFrame = captureMiniMap()
+                        val samples = hudSamples.toList()
+                        val useHevc = videoPrefs().getBoolean("use_hevc", true)
+                        stabilizer.enqueue(sourceUri, stabilization, samples, mapFrame, useHevc, includeHud = true) { uri, message ->
+                            if (!isDestroyed) {
+                                if (uri != null && lastVideoUri == sourceUri) {
+                                    lastVideoUri = uri
+                                    if (useHevc) contentResolver.delete(sourceUri, null, null)
+                                }
+                                Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                            }
+                        }
                     }
                 }
             }
@@ -722,6 +743,14 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun stopRecording() { recording?.stop(); frontRecording?.stop() }
+    private fun captureMiniMap(): Bitmap? {
+        if (!::miniMap.isInitialized || miniMap.width <= 0 || miniMap.height <= 0) return null
+        return runCatching {
+            Bitmap.createBitmap(miniMap.width, miniMap.height, Bitmap.Config.ARGB_8888).also { bitmap ->
+                miniMap.draw(Canvas(bitmap))
+            }
+        }.getOrNull()
+    }
     private fun saveTelemetry() {
         // GPS sidecar CSV; not burned into video in this MVP.
         try {

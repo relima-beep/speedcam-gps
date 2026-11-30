@@ -24,6 +24,7 @@ class GForceOverlayView(context: Context) : View(context), SensorEventListener {
     private var lateralG = 0f
     private var forwardG = 0f
     private var magnitudeG = 0f
+    val currentMagnitudeG: Float get() = magnitudeG
 
     init {
         contentDescription = "G-kraft"
