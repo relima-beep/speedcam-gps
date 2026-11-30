@@ -578,6 +578,7 @@ class MainActivity : ComponentActivity() {
                 videoCapture = mainVideo
                 frontCapture = null
                 selfiePreview.visibility = android.view.View.GONE
+                pipFrame.visibility = View.GONE
                 val selectedIsBack = selected.facing == CameraSelector.LENS_FACING_BACK
                 concurrentSupported = selectedIsBack && provider.availableConcurrentCameraInfos.any { cameraList ->
                     cameraList.any { selectedSelector.filter(listOf(it)).isNotEmpty() } &&
@@ -603,6 +604,7 @@ class MainActivity : ComponentActivity() {
                         provider.bindToLifecycle(listOf(rearConfig, frontConfig))
                         frontCapture = frontVideo
                         selfiePreview.visibility = android.view.View.VISIBLE
+                        pipFrame.visibility = View.VISIBLE
                         statusText.text = "DUBBEL PÅ · GPS KLAR"
                     } catch (dualError: Exception) {
                         provider.unbindAll()
